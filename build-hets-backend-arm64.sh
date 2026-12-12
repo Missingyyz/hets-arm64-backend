@@ -77,9 +77,11 @@ stack --version >/dev/null || die "stack 不可用"
 log "调整 stack.yaml：移除 gtk 依赖"
 sed -i.orig -e '/gtk-/d' -e '/gtkglade/ s/true/false/' "$HETS_DIR/stack.yaml"
 
-# lts-16.31 解析到 GHC 8.8.4（arm64 无），改用 resolver ghc-9.2.5
-log "改写 resolver 为 ghc-9.2.5（避免解析到 arm64 不支持的 GHC 8.8.4）"
-sed -i -e 's/^resolver:.*/resolver: ghc-9.2.5/' "$HETS_DIR/stack.yaml"
+# 原 lts-16.31 解析到 GHC 8.8.4（无 arm64 二进制）；裸 ghc-9.2.5 无依赖快照
+# 会触发 S-4804 依赖解析失败。lts-20.0 = GHC 9.2.5（有 arm64 二进制）+
+# 完整依赖快照（含 Hets 全部核心依赖），是唯一兼顾两者的 resolver。
+log "改写 resolver 为 lts-20.0（GHC 9.2.5 + 完整依赖快照，arm64 可用）"
+sed -i -e 's/^resolver:.*/resolver: lts-20.0/' "$HETS_DIR/stack.yaml"
 
 # ---- 5. 构建 ----
 # STACK_ROOT 置于 /var/tmp（官方 CI 同款）；stack 不兼容 POSIXLY_CORRECT，必须 unset
@@ -88,8 +90,8 @@ unset POSIXLY_CORRECT
 # 官方 CI 将 ksh 复制进 STACK_ROOT，保证 stack 隔离环境可找到
 cp -pL "$(command -v ksh93 || command -v ksh)" "$STACK_ROOT"/ 2>/dev/null || true
 
-log "显式安装 GHC 9.2.5（arm64 原生二进制，aarch64-deb10）"
-(cd "$HETS_DIR" && stack setup ghc-9.2.5)
+log "显式安装 GHC（lts-20.0 快照对应，arm64 原生 aarch64-deb10 二进制）"
+(cd "$HETS_DIR" && stack setup)
 
 log "=== make stack（编译全部依赖，最耗时，约 20+ 分钟）==="
 make -C "$HETS_DIR" stack
