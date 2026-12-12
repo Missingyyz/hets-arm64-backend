@@ -77,11 +77,15 @@ stack --version >/dev/null || die "stack 不可用"
 log "调整 stack.yaml：移除 gtk 依赖"
 sed -i.orig -e '/gtk-/d' -e '/gtkglade/ s/true/false/' "$HETS_DIR/stack.yaml"
 
-# 原 lts-16.31 解析到 GHC 8.8.4（无 arm64 二进制）；裸 ghc-9.2.5 无依赖快照
-# 会触发 S-4804 依赖解析失败。lts-20.0 = GHC 9.2.5（有 arm64 二进制）+
-# 完整依赖快照（含 Hets 全部核心依赖），是唯一兼顾两者的 resolver。
-log "改写 resolver 为 lts-20.0（GHC 9.2.5 + 完整依赖快照，arm64 可用）"
-sed -i -e 's/^resolver:.*/resolver: lts-20.0/' "$HETS_DIR/stack.yaml"
+# Hets 的依赖约束（base<4.15、haskeline<0.8、bytestring<0.11、time<1.10）
+# 来自其原始 GHC 9.0 之前的年代。带 arm64 二进制的 GHC（8.10.4/9.2.5）
+# 自带更新的 base，与这些上界冲突，导致 S-4804 依赖解析失败。改用
+# lts-18.4（GHC 8.10.4，有 arm64 原生二进制，nmem 实证 arm64 可编译）
+# 并以 allow-newer 放宽过严的旧约束（stack 日志推荐做法）。
+log "改写 resolver 为 lts-18.4（GHC 8.10.4，arm64 可用）并开启 allow-newer"
+sed -i -e 's/^resolver:.*/resolver: lts-18.4/' "$HETS_DIR/stack.yaml"
+grep -q '^allow-newer' "$HETS_DIR/stack.yaml" || \
+    printf '\nallow-newer: true\n' >> "$HETS_DIR/stack.yaml"
 
 # ---- 5. 构建 ----
 # STACK_ROOT 置于 /var/tmp（官方 CI 同款）；stack 不兼容 POSIXLY_CORRECT，必须 unset
