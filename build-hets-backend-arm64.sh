@@ -63,7 +63,7 @@ $SUDO apt-get install -y -qq build-essential libgmp-dev pkg-config \
 if ! command -v stack >/dev/null; then
     log "下载 stack $STACK_VER arm64 原生二进制"
     mkdir -p "$STACK_ROOT/bin"
-    curl -fsSL "https://github.com/commercialhaskell/stack/releases/download/$STACK_VER/stack-$STACK_VER-linux-aarch64.tar.gz" \
+    curl -fsSL "https://github.com/commercialhaskell/stack/releases/download/v$STACK_VER/stack-$STACK_VER-linux-aarch64.tar.gz" \
         -o /tmp/stack-arm64.tar.gz \
         || die "下载 stack arm64 二进制失败"
     tar -xzf /tmp/stack-arm64.tar.gz -C "$STACK_ROOT/bin" --strip-components=1
