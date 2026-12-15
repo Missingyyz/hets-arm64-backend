@@ -237,8 +237,12 @@ RUN set -eux; \
     stack setup
 
 # 单独成层：HETS 源码编译。GHC 8.10.2 已由上一层装好，改 HETS 源码/编译参数时不会重跑 GHC 安装。
+# make stack 执行 `stack build --install-ghc --only-dependencies`，安装 Hets.cabal 声明的全部
+# Haskell 库依赖（Text.XML.Light、ATerm.Lib、Data.Aeson 等）。只跑 stack setup 只装 GHC，
+# 不装库依赖，make hets_server 直接调 `stack exec -- ghc --make` 会报 Could not find module。
 RUN set -eux; \
     cd /opt/mcplab/Hets; \
+    make stack; \
     make hets_server
 # 收集 hets_server 的运行时依赖（GHC 动态库），使手机端无需 GHC 即可裸跑
 # ldd 列出所有 .so，连同二进制一起打包到 /opt/mcplab/hets/
