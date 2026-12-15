@@ -34,7 +34,6 @@ on:
         default: "ghc-8.10.2"
   push:
     branches: ["main", "master"]
-  push:
     tags: ["v*"]
 
 permissions:
