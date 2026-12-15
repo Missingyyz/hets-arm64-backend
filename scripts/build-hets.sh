@@ -6,7 +6,8 @@
 #   1. 使用官方 LLVM 9.0.1 AArch64 预编译归档（真实 opt/llc，不做版本伪装，接口一致）。
 #   2. 补齐运行依赖 libtinfo.so.5（Ubuntu 24.04 已无 libtinfo5 包，走 deb 或符号链接兜底）。
 #   3. Stack 装 GHC 8.10.2（arm64 可装的最早版本），HETS 源码 resolver 钉到 ghc-8.10.2。
-#   4. make hets_server 后用 ldd 收集 GHC 运行时共享库，打包裸进程所需产物。
+#   4. make stack 安装 Hets.cabal 的全部 Haskell 库依赖，再 make hets_server 编译，
+#      最后用 ldd 收集 GHC 运行时共享库，打包裸进程所需产物。
 #
 # 用法: bash scripts/build-hets.sh [输出目录]
 #   输出: <输出目录>/het-server-arm64-<stamp>.tar.gz 及 MANIFEST
@@ -137,6 +138,10 @@ log "  resolver -> ${GHC_VERSION}"
 # ---- 5) 安装 GHC 并编译 hets_server ----
 log "(5/6) stack setup（安装 GHC ${GHC_VERSION}，首次较慢）"
 stack setup
+# make stack 执行 `stack build --install-ghc --only-dependencies`，安装 Hets.cabal 声明的
+# 全部 Haskell 库依赖。stack setup 只装 GHC 不装库，直接 make hets_server 会因缺依赖模块失败。
+log "  make stack（安装 HETS 的 Haskell 库依赖）"
+make stack
 log "  make hets_server"
 make hets_server
 [ -x "${WORK_ROOT}/Hets/hets_server" ] || die "hets_server 编译产物缺失"
