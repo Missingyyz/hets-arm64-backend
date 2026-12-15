@@ -27,6 +27,18 @@ WORK_ROOT="${WORK_ROOT:-/opt/het-build}"
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [het-build] $*"; }
 die() { echo "[het-build] ERROR: $*" >&2; exit 1; }
 
+# 本脚本需要 root：apt-get 装依赖、写 /opt/llvm-9、/opt/stack、/opt/het-build 等。
+# GitHub Actions 原生 runner 默认以非 root 用户执行 run 步骤，此处自动用 sudo 重新执行；
+# 在 Docker 容器或本机 root 下运行时本守卫直接跳过，逻辑不变。
+if [ "$(id -u)" -ne 0 ]; then
+  if command -v sudo >/dev/null 2>&1; then
+    log "非 root 用户，用 sudo -E 重新执行本脚本（保留 CI 传入的环境变量）"
+    SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+    exec sudo -E "$SCRIPT" "$@"
+  fi
+  die "需要 root 权限（或可用的 sudo）来安装系统依赖、写 /opt 目录"
+fi
+
 # 确认在 arm64 上运行（避免误在 amd64 上产出不兼容二进制）
 case "$(uname -m)" in
   aarch64|arm64) ;;
