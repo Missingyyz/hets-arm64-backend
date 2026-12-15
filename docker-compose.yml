@@ -1,0 +1,63 @@
+services:
+  # 编译镜像（linux/arm64，QEMU 由 Docker Desktop 自动接管）
+  build:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: final
+      platforms:
+        - linux/arm64
+      args:
+        # 需要 chem(rdkit) 时改成 1（arm64 无官方轮子，成功率低，默认关）
+        INCLUDE_CHEM: "0"
+        # 若 E prover 下载地址变更，改这里
+        EPROVER_URL: "https://wwwlehre.dhbw-stuttgart.de/~sschulz/WORK/E_DOWNLOAD/V_3.5/E.tgz"
+    image: mcplab:arm64
+    platform: linux/arm64
+    # 编译阶段不常驻
+    command: ["true"]
+
+  # 仅 atp+framac 构建镜像（本会话用，跳过 unicode-logic-kit）
+  build-af:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: final-af
+      platforms:
+        - linux/arm64
+      args:
+        EPROVER_URL: "https://wwwlehre.dhbw-stuttgart.de/~sschulz/WORK/E_DOWNLOAD/V_3.5/E.tgz"
+        BUILD_ISABELLE: "1"
+    image: mcplab-af:arm64
+    platform: linux/arm64
+    command: ["true"]
+
+  # 仅 atp+framac 打包导出
+  export-af:
+    image: mcplab-af:arm64
+    platform: linux/arm64
+    depends_on:
+      - build-af
+    volumes:
+      - ./out:/out
+      - ./scripts:/opt/mcplab/scripts:ro
+    environment:
+      OUT_DIR: /out
+      SKIP_ULK: "1"
+    entrypoint: ["/bin/bash", "-lc"]
+    command: ["/opt/mcplab/scripts/export.sh"]
+
+  # 打包导出：把产物打成 tar 放到 Windows 上的 ./out/
+  export:
+    image: mcplab:arm64
+    platform: linux/arm64
+    depends_on:
+      - build
+    volumes:
+      - ./out:/out
+      - ./scripts:/opt/mcplab/scripts:ro
+    environment:
+      OUT_DIR: /out
+    # 容器内执行打包脚本（见 scripts/export.sh）
+    entrypoint: ["/bin/bash", "-lc"]
+    command: ["/opt/mcplab/scripts/export.sh"]
