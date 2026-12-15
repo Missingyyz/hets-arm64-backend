@@ -20,6 +20,10 @@ STACK_VERSION="${STACK_VERSION:-3.11.1}"
 HETS_REPO="${HETS_REPO:-https://github.com/spechub/Hets.git}"
 HETS_REF="${HETS_REF:-master}"
 GHC_VERSION="${GHC_VERSION:-ghc-8.10.2}"   # arm64 可装的最早 GHC，HETS 编译依赖 LLVM 9
+# resolver 必须用带完整包集的 LTS snapshot，不能用裸编译器名（如 ghc-8.10.2）。
+# 裸编译器 resolver 只固定编译器、不含任何 snapshot 包，make stack 解析 Hets.cabal 依赖时
+# 会报 "no version is in the Stack configuration"。lts-17.1 对应 GHC 8.10.2，包集完整。
+RESOLVER="${RESOLVER:-lts-17.1}"
 
 BUILD_DIR="${1:-$(pwd)/out-het}"
 WORK_ROOT="${WORK_ROOT:-/opt/het-build}"
@@ -149,10 +153,10 @@ if [ ! -d "${WORK_ROOT}/Hets/.git" ]; then
 fi
 cd "${WORK_ROOT}/Hets"
 # HETS 默认 resolver 为 lts-16.31 (GHC 8.8.4)，Stack 无 arm64 的该版本。
-# 钉到 arm64 可装的 ghc-8.10.2。
-sed -i "s/^resolver:.*/resolver: ${GHC_VERSION}/" stack.yaml
+# 改用 lts-17.1（对应 GHC 8.10.2，arm64 可装，且含完整包集用于依赖解析）。
+sed -i "s/^resolver:.*/resolver: ${RESOLVER}/" stack.yaml
 grep -q "^resolver:" stack.yaml || die "stack.yaml 缺少 resolver 行"
-log "  resolver -> ${GHC_VERSION}"
+log "  resolver -> ${RESOLVER} (GHC 8.10.2)"
 
 # ---- 5) 安装 GHC 并编译 hets_server ----
 log "(5/6) stack setup（安装 GHC ${GHC_VERSION}，首次较慢）"
