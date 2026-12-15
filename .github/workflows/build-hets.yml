@@ -14,7 +14,8 @@
 # arm64 上 GHC 8.10.2 的 LLVM 9 依赖处理（见 scripts/build-hets.sh）：
 #   - 官方 LLVM 9.0.1 AArch64 预编译归档（真实 opt/llc，不做版本伪装）
 #   - 补齐 libtinfo.so.5 运行依赖
-#   - resolver 钉到 ghc-8.10.2（arm64 可装的最早版本）
+#   - resolver 钉到 lts-17.1（对应 GHC 8.10.2，含完整包集供 make stack 解析依赖；
+#     裸编译器 resolver ghc-8.10.2 无 snapshot 包，会报 "no version in Stack configuration"）
 #
 # 触发：workflow_dispatch（手动）+ push main/master + 推送 v* 标签发 Release。
 
@@ -33,6 +34,7 @@ on:
         default: "ghc-8.10.2"
   push:
     branches: ["main", "master"]
+  push:
     tags: ["v*"]
 
 permissions:
@@ -65,7 +67,7 @@ jobs:
 
       - name: 一键编译 HETS hets_server
         # build-hets.sh 内部：装 LLVM 9（官方 arm64 归档）+ 补 libtinfo.so.5
-        # + 装 Stack + 克隆 Hets + stack setup(GHC) + make hets_server + 打包
+        # + 装 Stack + 克隆 Hets + stack setup(GHC) + make stack(装库依赖) + make hets_server + 打包
         run: |
           bash scripts/build-hets.sh "$PWD/out-het"
 
