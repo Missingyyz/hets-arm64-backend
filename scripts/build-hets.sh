@@ -59,7 +59,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y --no-install-recommends \
   ca-certificates curl xz-utils git build-essential make \
-  openjdk-17-jdk-headless libgmp-dev libncurses-dev
+  openjdk-17-jdk-headless libgmp-dev libncurses-dev libnuma-dev
 rm -rf /var/lib/apt/lists/*
 
 # ---- 1) 安装 LLVM 9（官方 AArch64 预编译归档）----
