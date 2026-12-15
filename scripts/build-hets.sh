@@ -40,6 +40,12 @@ if [ "$(id -u)" -ne 0 ]; then
   die "需要 root 权限（或可用的 sudo）来安装系统依赖、写 /opt 目录"
 fi
 
+# sudo -E 重执行后以 root 运行，但 HOME 仍指向原用户家目录（如 /home/runner，属主为 runner），
+# Stack 会因 .stack 父目录属主与当前用户不符而拒绝创建。root 运行时把 HOME 改到 /root。
+if [ "$(id -u)" -eq 0 ] && [ "${HOME:-}" != "/root" ]; then
+  export HOME=/root
+fi
+
 # 确认在 arm64 上运行（避免误在 amd64 上产出不兼容二进制）
 case "$(uname -m)" in
   aarch64|arm64) ;;
