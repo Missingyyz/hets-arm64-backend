@@ -1,0 +1,236 @@
+# .github/workflows/build.yml
+# mcplab — 在 GitHub Actions 上构建、打包并验证三个 MCP 服务
+# (unicode-logic-kit / AtpMcp / frama-c-mcp) 的 linux/arm64 运行包。
+#
+# 触发：
+#   - workflow_dispatch：手动构建
+#   - push 到默认分支：普通构建，上传 artifact
+#   - 推送 v* 标签：构建+验证通过后创建 Release，发布同一份产物
+#
+# 发布只需仓库自带 GITHUB_TOKEN，无需额外配置发布密钥。
+#
+# 目标环境：已 root 的 ARM64 安卓手机，AntiGem Ubuntu chroot（glibc）。
+# 构建基础镜像 ubuntu:24.04 与目标 chroot 对齐。
+
+name: build-arm64
+
+on:
+  workflow_dispatch:
+    inputs:
+      ulk_version:
+        description: "unicode-logic-kit 版本"
+        required: false
+        default: "0.35.0"
+      atp_version:
+        description: "AtpMcp 发布版本"
+        required: false
+        default: "0.8.1"
+      frama_c_ref:
+        description: "frama-c-mcp 提交 (SHA)"
+        required: false
+        default: "3f69a3eac3f922c8a834099f65f5db3ec8394d57"
+      include_chem:
+        description: "是否尝试 chem(rdkit)，arm64 无官方轮子，默认关"
+        type: boolean
+        default: false
+      build_isabelle:
+        description: "是否预构建 Isabelle HOL heap（耗时长，默认开）"
+        type: boolean
+        default: true
+      het_ref:
+        description: "Hets 分支/标签（HETS hets_server 构建）"
+        required: false
+        default: "master"
+      ghc_version:
+        description: "HETS 编译用 GHC 版本（arm64 须 ghc-8.10.2 或更高）"
+        required: false
+        default: "ghc-8.10.2"
+  push:
+    branches: ["main", "master"]
+  push:
+    tags: ["v*"]
+
+# 普通构建只读仓库；发布 job 才写
+permissions:
+  contents: read
+
+# 并发：同分支后到的推送取消前一个
+concurrency:
+  group: build-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 三个上游固定版本/提交（与 workflow_dispatch 默认值一致；dispatch 可覆盖）
+  ULK_VERSION: ${{ github.event.inputs.ulk_version || '0.35.0' }}
+  ATPMCP_VERSION: ${{ github.event.inputs.atp_version || '0.8.1' }}
+  FRAMAC_MCP_REF: ${{ github.event.inputs.frama_c_ref || '3f69a3eac3f922c8a834099f65f5db3ec8394d57' }}
+  INCLUDE_CHEM: ${{ github.event.inputs.include_chem == 'true' && '1' || '0' }}
+  BUILD_ISABELLE: ${{ github.event.inputs.build_isabelle == 'true' && '1' || '0' }}
+  # E prover 直链（固定版本 3.5.15）
+  EPROVER_URL: https://wwwlehre.dhbw-stuttgart.de/~sschulz/WORK/E_DOWNLOAD/V_3.5/E.tgz
+  # HETS 构建参数（与 scripts/build-hets.sh 一致）
+  HETS_REF: ${{ github.event.inputs.het_ref || 'master' }}
+  GHC_VERSION: ${{ github.event.inputs.ghc_version || 'ghc-8.10.2' }}
+
+jobs:
+  # ------------------------------------------------------------------
+  # 构建 + 打包 + 验证
+  # ------------------------------------------------------------------
+  build:
+    runs-on: ubuntu-24.04-arm
+    # 优先原生 ARM64 runner；若该 runner 不可用，改回 ubuntu-24.04 并在下方
+    # 启用 setup-qemu，目标平台仍是 linux/arm64，最终产物不变。
+    # 原生 arm 避免 QEMU 下 E prover/Isabelle/opam/cargo 的 ~27s/llc 开销。
+    steps:
+      - name: 打印实际架构 / 内存 / 磁盘
+        run: |
+          echo "arch=$(uname -m)"
+          echo "dpkg-arch=$(dpkg --print-architecture)"
+          free -h
+          df -h
+
+      - name: 检出
+        uses: actions/checkout@v4
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录容器镜像仓库（缓存用，可选）
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: 构建三合一镜像 (linux/arm64)
+        # 复用仓库 Dockerfile，target=final-af（= ulk + atp + framac 三合一）
+        # 版本/提交通过 build-args 锁定，与 env 中的固定值一致。
+        run: |
+          docker buildx build \
+            --platform linux/arm64 \
+            --target final-af \
+            --build-arg ULK_VERSION="${ULK_VERSION}" \
+            --build-arg ATPMCP_VERSION="${ATPMCP_VERSION}" \
+            --build-arg FRAMAC_MCP_REF="${FRAMAC_MCP_REF}" \
+            --build-arg INCLUDE_CHEM="${INCLUDE_CHEM}" \
+            --build-arg BUILD_ISABELLE="${BUILD_ISABELLE}" \
+            --build-arg EPROVER_URL="${EPROVER_URL}" \
+            -t mcplab-af:arm64 \
+            --load \
+            .
+
+      - name: 导出运行包 (tar + 清单 + SHA-256)
+        # 在 arm64 容器内运行 export.sh，产物写入 ./out
+        run: |
+          mkdir -p out
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/out:/out" \
+            mcplab-af:arm64 \
+            bash /opt/mcplab/scripts/export.sh
+
+      - name: 校验归档 (架构 / 三项目完整性 / LF / opam / Isabelle)
+        run: |
+          TARBALL=$(ls -t out/mcplab-arm64-*.tar.gz | head -1)
+          bash scripts/verify-tar.sh "$TARBALL"
+
+      - name: 容器内冒烟 (ulk / atp / framac 三服务)
+        # smoke.sh 依赖 deploy.sh 写的环境变量；容器内手动 export 等价内容
+        run: |
+          TARBALL=$(ls -t out/mcplab-arm64-*.tar.gz | head -1)
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/out:/out" \
+            mcplab-af:arm64 \
+            bash -lc '
+              set -e
+              export MCPLAB=/opt/mcplab
+              export PATH="${MCPLAB}/bin:${PATH}"
+              export OPAMROOT=/opt/mcplab/opam
+              export ULK_PYTHON="${MCPLAB}/ulk/bin/python"
+              export ATP_EPROVER="${MCPLAB}/bin/eprover"
+              bash /opt/mcplab/scripts/smoke.sh
+            '
+
+      - name: 构建 HETS hets_server (arm64)
+        # 原生 arm64 runner 上直接跑 build-hets.sh（不走 Docker/QEMU，规避
+        # GHC 编译 HETS 在 QEMU 下的超长耗时与 OOM）。内部装官方 LLVM 9
+        # AArch64 归档 + 补 libtinfo.so.5 + Stack 装 GHC + make hets_server。
+        run: |
+          bash scripts/build-hets.sh "$PWD/out-het"
+
+      - name: 校验 HETS 归档（架构 / 完整性）
+        run: |
+          TARBALL=$(ls -t out-het/het-server-arm64-*.tar.gz | head -1)
+          echo "TARBALL=$TARBALL"
+          tar -tzf "$TARBALL" | grep "bin/hets-server"
+          mkdir -p /tmp/hetchk
+          tar -xzf "$TARBALL" -C /tmp/hetchk opt/mcplab/hets/bin/hets-server
+          file /tmp/hetchk/opt/mcplab/hets/bin/hets-server
+          file /tmp/hetchk/opt/mcplab/hets/bin/hets-server | grep -q "aarch64" \
+            || { echo "hets-server 非 arm64"; exit 1; }
+          echo "HETS 架构校验通过"
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcplab-arm64
+          path: |
+            out/mcplab-arm64-*.tar.gz
+            out/mcplab-arm64-*.MANIFEST.txt
+            out-het/het-server-arm64-*.tar.gz
+            out-het/het-server-arm64-*.MANIFEST.txt
+          retention-days: 30
+
+      - name: 输出产物摘要
+        if: always()
+        run: |
+          echo "=== out/ ==="
+          ls -lh out/ || true
+          echo "=== out-het/ ==="
+          ls -lh out-het/ || true
+
+  # ------------------------------------------------------------------
+  # 发布：仅 v* 标签，构建+验证全通过后创建 Release
+  # 需要 contents: write；使用仓库自带 GITHUB_TOKEN，无需额外密钥
+  # ------------------------------------------------------------------
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: mcplab-arm64
+          path: out/
+
+      - name: 重新校验归档 SHA-256 与完整性
+        # 发布前对下载的归档再跑一次 verify-tar，确保 artifact 未被篡改
+        run: |
+          TARBALL=$(ls -t out/mcplab-arm64-*.tar.gz | head -1)
+          bash scripts/verify-tar.sh "$TARBALL"
+          echo "SHA-256:"
+          sha256sum "$TARBALL"
+          # HETS 包架构校验
+          HETS_TARBALL=$(ls -t out/out-het/het-server-arm64-*.tar.gz | head -1)
+          mkdir -p /tmp/hetchk
+          tar -xzf "$HETS_TARBALL" -C /tmp/hetchk opt/mcplab/hets/bin/hets-server
+          file /tmp/hetchk/opt/mcplab/hets/bin/hets-server | grep -q "aarch64" \
+            || { echo "hets-server 非 arm64"; exit 1; }
+          echo "HETS SHA-256:"
+          sha256sum "$HETS_TARBALL"
+
+      - name: 创建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/mcplab-arm64-*.tar.gz
+            out/mcplab-arm64-*.MANIFEST.txt
+            out/out-het/het-server-arm64-*.tar.gz
+            out/out-het/het-server-arm64-*.MANIFEST.txt
+          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
