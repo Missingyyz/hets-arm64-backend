@@ -47,7 +47,6 @@ on:
         default: "ghc-8.10.2"
   push:
     branches: ["main", "master"]
-  push:
     tags: ["v*"]
 
 # 普通构建只读仓库；发布 job 才写
