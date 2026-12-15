@@ -1,0 +1,123 @@
+# .github/workflows/build-hets.yml
+# mcplab — 在 GitHub Actions 原生 arm64 runner 上一键编译 HETS hets_server，
+# 打包为可部署到安卓 chroot 的运行包。
+#
+# ⚠️ 并入说明：HETS 包构建已并入主工作流 build.yml（build job 内新增
+#   「构建 HETS hets_server (arm64)」+ 校验步骤，产物随主包一同上传/发布）。
+#   本工作流作为纯 HETS 独立构建/发布入口保留，可按需保留或删除；
+#   两者共用 scripts/build-hets.sh，逻辑一致，不重复维护。
+#
+# 为什么用原生 arm64 runner 而非 Docker/QEMU：
+#   HETS 是大型 Haskell 项目，GHC 8.10.2 在 arm64 上需走 LLVM 后端编译，
+#   QEMU 下耗时极长且易 OOM；原生 ubuntu-24.04-arm runner 规避该问题。
+#
+# arm64 上 GHC 8.10.2 的 LLVM 9 依赖处理（见 scripts/build-hets.sh）：
+#   - 官方 LLVM 9.0.1 AArch64 预编译归档（真实 opt/llc，不做版本伪装）
+#   - 补齐 libtinfo.so.5 运行依赖
+#   - resolver 钉到 ghc-8.10.2（arm64 可装的最早版本）
+#
+# 触发：workflow_dispatch（手动）+ push main/master + 推送 v* 标签发 Release。
+
+name: build-hets-arm64
+
+on:
+  workflow_dispatch:
+    inputs:
+      het_ref:
+        description: "Hets 分支/标签"
+        required: false
+        default: "master"
+      ghc_version:
+        description: "GHC 版本（arm64 须用 ghc-8.10.2 或更高）"
+        required: false
+        default: "ghc-8.10.2"
+  push:
+    branches: ["main", "master"]
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-hets-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HETS_REF: ${{ github.event.inputs.het_ref || 'master' }}
+  GHC_VERSION: ${{ github.event.inputs.ghc_version || 'ghc-8.10.2' }}
+
+jobs:
+  build:
+    # 原生 ARM64 runner：避免 QEMU 下 GHC 编译 HETS 的超长耗时与 OOM。
+    # 若 runner 不可用，可改为 ubuntu-24.04 + setup-qemu，但构建会显著变慢。
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - name: 打印实际架构 / 内存 / 磁盘
+        run: |
+          echo "arch=$(uname -m)"
+          echo "dpkg-arch=$(dpkg --print-architecture)"
+          free -h
+          df -h
+
+      - name: 检出
+        uses: actions/checkout@v4
+
+      - name: 一键编译 HETS hets_server
+        # build-hets.sh 内部：装 LLVM 9（官方 arm64 归档）+ 补 libtinfo.so.5
+        # + 装 Stack + 克隆 Hets + stack setup(GHC) + make hets_server + 打包
+        run: |
+          bash scripts/build-hets.sh "$PWD/out-het"
+
+      - name: 校验归档（架构 / 完整性）
+        run: |
+          TARBALL=$(ls -t out-het/het-server-arm64-*.tar.gz | head -1)
+          echo "TARBALL=$TARBALL"
+          # 确认 hets-server 二进制在归档内且为 arm64 ELF
+          tar -tzf "$TARBALL" | grep "bin/hets-server"
+          mkdir -p /tmp/hetchk
+          tar -xzf "$TARBALL" -C /tmp/hetchk opt/mcplab/hets/bin/hets-server
+          file /tmp/hetchk/opt/mcplab/hets/bin/hets-server
+          file /tmp/hetchk/opt/mcplab/hets/bin/hets-server | grep -q "aarch64" \
+            || { echo "hets-server 非 arm64"; exit 1; }
+          echo "架构校验通过"
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: het-server-arm64
+          path: |
+            out-het/het-server-arm64-*.tar.gz
+            out-het/het-server-arm64-*.MANIFEST.txt
+          retention-days: 30
+
+      - name: 输出产物摘要
+        if: always()
+        run: |
+          echo "=== out-het/ ==="
+          ls -lh out-het/ || true
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: het-server-arm64
+          path: out-het/
+
+      - name: 创建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out-het/het-server-arm64-*.tar.gz
+            out-het/het-server-arm64-*.MANIFEST.txt
+          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
