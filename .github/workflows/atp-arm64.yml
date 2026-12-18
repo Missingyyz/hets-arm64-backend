@@ -1,0 +1,74 @@
+name: atp-arm64
+
+# Build and push the ARM64 ATP MCP image to GHCR.
+#
+# The AtpMcp Dockerfile supports ARM64 Isabelle via:
+#   --build-arg ISABELLE_IMAGE=docker.io/makarius/isabelle:Isabelle2025-2_ARM
+#
+# Trigger:
+#   - Push to main
+#   - Manual workflow_dispatch
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/atp_mcp
+  ISABELLE_IMAGE: docker.io/makarius/isabelle:Isabelle2025-2_ARM
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout AtpMcp
+        uses: actions/checkout@v4
+        with:
+          repository: jcschuster/AtpMcp
+          ref: main
+          sparse-checkout: |
+            Dockerfile
+            # Dockerfile may reference build scripts / config; include common paths
+            src/
+            config/
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute tags
+        id: meta
+        run: |
+          {
+            echo "tags<<EOF"
+            echo "${{ env.IMAGE_NAME }}:arm64-isabelle"
+            echo "${{ env.IMAGE_NAME }}:arm64-latest"
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              echo "${{ env.IMAGE_NAME }}:latest-isabelle"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          build-args: |
+            ISABELLE_IMAGE=${{ env.ISABELLE_IMAGE }}
+          tags: ${{ steps.meta.outputs.tags }}
+          push: true
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
